@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "610208792716",
+    "firebase_url": "https://getintouch-1b527-default-rtdb.firebaseio.com",
+    "project_id": "getintouch-1b527",
+    "storage_bucket": "getintouch-1b527.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:610208792716:android:68375da6964c907e927ba9",
+        "android_client_info": {
+          "package_name": "com.example.getintouch"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBR8Jqt6C6-KPKKtf_fm29G6mXP3FHU7ek"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
