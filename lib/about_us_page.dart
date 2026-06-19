@@ -1,6 +1,6 @@
 // lib/about_us_page.dart
 import 'package:flutter/material.dart';
-import 'package:getintouch/main.dart'; // Assuming AppColors are defined here
+import 'package:getintouch/main.dart'; // For AppColors
 
 class AboutUsPage extends StatelessWidget {
   const AboutUsPage({super.key});
@@ -11,9 +11,7 @@ class AboutUsPage extends StatelessWidget {
       appBar: AppBar(
         title: const Text('About Us', style: TextStyle(color: Colors.white)),
         backgroundColor: AppColors.primary,
-        iconTheme: const IconThemeData(
-          color: Colors.white,
-        ), // Back button color
+        iconTheme: const IconThemeData(color: Colors.white),
       ),
       backgroundColor: AppColors.background,
       body: SingleChildScrollView(
@@ -29,48 +27,96 @@ class AboutUsPage extends StatelessWidget {
                 color: AppColors.textPrimary,
               ),
             ),
-            SizedBox(height: 16),
+            const SizedBox(height: 16),
             Text(
-              'Our mission is to connect people seamlessly, fostering meaningful interactions and making communication effortless. We believe in creating a platform where you can truly "GetInTouch" with your friends, family, and new connections.',
+              'GetInTouch is a next-generation social and messaging platform, blending privacy, creativity, and community. Whether you want to connect with friends, share moments, or discover new creators, GetInTouch brings it all together.',
               style: TextStyle(fontSize: 16, color: AppColors.textSecondary),
             ),
-            SizedBox(height: 24),
+            const SizedBox(height: 24),
             Text(
-              'Our Vision',
+              '🔓 Two Types of GetInTouch',
               style: TextStyle(
-                fontSize: 20,
+                fontSize: 18,
                 fontWeight: FontWeight.bold,
                 color: AppColors.textPrimary,
               ),
             ),
-            SizedBox(height: 8),
-            Text(
-              'To be the most intuitive and reliable communication platform, empowering individuals to share their lives and build stronger relationships, one conversation at a time.',
-              style: TextStyle(fontSize: 16, color: AppColors.textSecondary),
+            const SizedBox(height: 8),
+            _buildFeatureBullet(
+              'Public GetInTouch: Discoverable by anyone, ideal for creators and communities.',
             ),
-            SizedBox(height: 24),
+            _buildFeatureBullet(
+              'Private GetInTouch: Only visible to approved friends, for enhanced privacy.',
+            ),
+            const SizedBox(height: 16),
             Text(
-              'Key Features:',
+              '🆔 Unique GetInTouch ID',
               style: TextStyle(
-                fontSize: 20,
+                fontSize: 18,
                 fontWeight: FontWeight.bold,
                 color: AppColors.textPrimary,
               ),
             ),
-            SizedBox(height: 8),
+            const SizedBox(height: 8),
             _buildFeatureBullet(
-              'Real-time Chat: Instant messaging with your contacts.',
+              'Every user has a unique handle like @alex_4912 for search, sharing, and identity.',
+            ),
+            const SizedBox(height: 16),
+            Text(
+              '🔑 Core Features',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            _buildFeatureBullet(
+              'Authentication: Phone/email sign-up, OTP verification, profile setup.',
             ),
             _buildFeatureBullet(
-              'Vibe Sharing: Express your current mood or status to your network.',
+              'Real-time Chat: 1-on-1 & group messaging, reactions, voice notes, E2E encryption.',
             ),
             _buildFeatureBullet(
-              'Streak Tracking: Keep up with your daily communication streaks.',
+              'Message Streaks: Track daily interactions with friends, visual streak counter.',
             ),
             _buildFeatureBullet(
-              'Profile Management: Personalize your profile and connect with others.',
+              'Vibes: 60-character posts visible for 24 hours, reply via DM.',
             ),
-            SizedBox(height: 24),
+            _buildFeatureBullet(
+              'Flows: Short vertical videos (up to 60s), likes, comments, music, creator tools.',
+            ),
+            _buildFeatureBullet(
+              'Moments: Disappearing photos/videos (24h), viewer list, creative Glory filters.',
+            ),
+            _buildFeatureBullet(
+              'Media Sharing: Send images, videos, docs, locations, with optional disappearing media.',
+            ),
+            _buildFeatureBullet(
+              'Voice & Video Calls: 1-on-1 and group calls, missed call alerts.',
+            ),
+            _buildFeatureBullet(
+              'Video Call Filters: Real-time AR masks, beauty filters, backgrounds.',
+            ),
+            _buildFeatureBullet(
+              'Glory Filters: Snapchat-style AR camera filters, seasonal packs, creator mode.',
+            ),
+            _buildFeatureBullet(
+              'Notifications: For chats, streaks, calls, Moments, Flows, Vibes.',
+            ),
+            _buildFeatureBullet(
+              'Privacy & Security: Public/private profiles, block/report, 2FA, disappearing messages.',
+            ),
+            _buildFeatureBullet(
+              'Inspired UI/UX: WhatsApp tabs, Instagram Flows/Vibes, Telegram speed, Snapchat filters.',
+            ),
+            _buildFeatureBullet(
+              'Search: Find users, messages, groups by ID or name.',
+            ),
+            _buildFeatureBullet(
+              'Cloud Sync: Multi-device login, online/last seen, saved media gallery.',
+            ),
+            const SizedBox(height: 24),
             Text(
               'Thank you for being a part of our community!',
               style: TextStyle(
@@ -85,7 +131,7 @@ class AboutUsPage extends StatelessWidget {
     );
   }
 
-  Widget _buildFeatureBullet(String text) {
+  static Widget _buildFeatureBullet(String text) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 4.0),
       child: Row(

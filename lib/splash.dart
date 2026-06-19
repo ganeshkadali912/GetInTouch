@@ -21,22 +21,16 @@ class _SplashScreenState extends State<SplashScreen> {
   void _checkSession() async {
     try {
       final session = Supabase.instance.client.auth.currentSession;
-      print('SplashScreen: currentSession = $session');
-
       if (session != null) {
-        print('User session found, navigating to /home');
         if (mounted) {
           Navigator.pushReplacementNamed(context, '/home');
         }
       } else {
-        print('No session found, navigating to /login');
         if (mounted) {
           Navigator.pushReplacementNamed(context, '/login');
         }
       }
     } catch (e) {
-      print('Error during session check in SplashScreen: $e');
-      // Fallback navigation in case of error
       if (mounted) {
         Navigator.pushReplacementNamed(context, '/login');
       }
@@ -46,12 +40,41 @@ class _SplashScreenState extends State<SplashScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFEFE8E9), // same as AppColors.background
-      body: const Center(
-        child: CircularProgressIndicator(
-          color: Color(0xFF5F1952), // AppColors.primary
-          strokeWidth: 4,
-        ),
+      backgroundColor: const Color(0xFFF5F6FA), // Softer background color
+      body: Stack(
+        children: [
+          // Centered logo and app name
+          Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Image.asset('assets/logo.png', width: 120, height: 120),
+                const SizedBox(height: 24),
+                Image.asset(
+                  'assets/logo.png',
+                  height: 48, // Adjust height as needed
+                ),
+              ],
+            ),
+          ),
+          // "GetX" at the bottom center, like "meta" in WhatsApp
+          Positioned(
+            bottom: 32,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: Text(
+                'GetX',
+                style: TextStyle(
+                  fontSize: 16,
+                  color: Colors.grey.shade400,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: 2,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

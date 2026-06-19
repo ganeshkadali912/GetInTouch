@@ -5,7 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'dart:io';
 import 'package:uuid/uuid.dart';
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:collection/collection.dart'; // For firstWhereOrNull
+// For firstWhereOrNull
 import 'package:getintouch/main.dart'; // For AppColors
 
 final supabase = Supabase.instance.client;
@@ -178,7 +178,7 @@ class _CreateGroupPageState extends State<CreateGroupPage> {
       final String fileName =
           'group_photos/${const Uuid().v4()}.jpg'; // Unique filename
       final String path = await supabase.storage
-          .from('chatmedia')
+          .from('avatars')
           .upload(
             fileName,
             _groupImage!,
@@ -187,7 +187,7 @@ class _CreateGroupPageState extends State<CreateGroupPage> {
               contentType: 'image/jpeg',
             ),
           );
-      return supabase.storage.from('chatmedia').getPublicUrl(fileName);
+      return supabase.storage.from('avatars').getPublicUrl(fileName);
     } catch (e) {
       debugPrint('Error uploading group image: $e');
       if (mounted) {
@@ -354,10 +354,10 @@ class _CreateGroupPageState extends State<CreateGroupPage> {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('You have left the group.')),
           );
-          // Navigate back to home or chat list after leaving
+          // Navigate to home screen and remove all previous routes
           Navigator.of(
             context,
-          ).popUntil((route) => route.isFirst); // Go to home
+          ).pushNamedAndRemoveUntil('/home', (route) => false);
         }
       } catch (e) {
         debugPrint('Error leaving group: $e');

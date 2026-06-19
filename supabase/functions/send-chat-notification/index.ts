@@ -192,6 +192,9 @@ serve(async (req) => {
         notificationBody = "Sent a voice message";
         if (messageContent) notificationBody += `: ${messageContent}`;
         break;
+      case 'incoming_call':  // NEW: Handle incoming call notifications
+        notificationBody = "Incoming call";
+        break;
       default:
         notificationBody = "Sent a message";
         break;
@@ -211,6 +214,8 @@ serve(async (req) => {
           content: messageContent,
           media_url: mediaUrl || '',
           sender_profile_url: senderProfileUrl || '', // *** MODIFIED: Added sender_profile_url ***
+          channelName: (messageType === 'incoming_call') ? chatId : undefined, // Add channelName for calls
+          isVideo: (messageType === 'incoming_call') ? (newMessage.isVideo ? 'true' : 'false') : undefined, // Add isVideo for calls
         },
         android: {
           priority: "high",

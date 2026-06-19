@@ -1,31 +1,30 @@
-// lib/chat_page.dart
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
-import 'main.dart';
-
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:getintouch/main.dart'; // Assuming AppColors is defined here
-
-// Required for new features
+import 'package:flutter/services.dart'; // For Clipboard
+import 'package:flutter/scheduler.dart';
+import 'package:getintouch/create_group_page.dart';
+import 'package:getintouch/user_profile.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:record/record.dart';
-import 'package:path_provider/path_provider.dart'; // Corrected import for path_provider
-import 'package:permission_handler/permission_handler.dart';
-import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
-import 'package:video_player/video_player.dart';
-import 'package:just_audio/just_audio.dart';
-import 'package:uuid/uuid.dart';
 import 'package:intl/intl.dart';
-import 'package:file_picker/file_picker.dart'; // Import file_picker
-import 'package:open_filex/open_filex.dart'; // For opening downloaded files
-import 'dart:async'; // For Timer
-import 'package:collection/collection.dart'; // For firstWhereOrNull
-import 'package:cached_network_image/cached_network_image.dart'; // For displaying profile images
-import 'package:getintouch/call_screen.dart'; // Import the CallScreen
-import 'package:flutter/scheduler.dart'; // Import for SchedulerBinding
+import 'package:open_filex/open_filex.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:record/record.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
+import 'package:video_player/video_player.dart';
+import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
+import 'package:just_audio/just_audio.dart';
+import 'main.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:http/http.dart' as http;
 
-const String _defaultProfileImageAsset =
-    'assets/default_profile_pic.png'; // Assuming this exists
+const String _defaultProfileImageAsset = 'assets/default_profile_pic.png';
 
 class ChatPage extends StatefulWidget {
   final String chatId;
@@ -45,7 +44,8 @@ class ChatPage extends StatefulWidget {
   _ChatPageState createState() => _ChatPageState();
 }
 
-class _ChatPageState extends State<ChatPage> {
+class _ChatPageState extends State<ChatPage>
+    with AutomaticKeepAliveClientMixin {
   final supabase = Supabase.instance.client;
   final TextEditingController _messageController = TextEditingController();
   List<Map<String, dynamic>> _messages = [];
@@ -65,31 +65,36 @@ class _ChatPageState extends State<ChatPage> {
   bool _isInitialLoadComplete = false;
   bool _isLoadingMessages = true;
 
-  // Typing indicator related variables
   String? _otherUserStatus;
   Timer? _typingTimer;
   bool _isTypingLocally = false;
 
-  // Media preview variables
   XFile? _selectedMediaFile;
   String? _selectedMediaType;
 
-  // Reply message variables
   Map<String, dynamic>? _replyingToMessage;
 
-  // Stream subscription for messages
   StreamSubscription<List<Map<String, dynamic>>>? _messagesSubscription;
-  // Stream subscription for other user status
   StreamSubscription<List<Map<String, dynamic>>>? _otherUserStatusSubscription;
+
+  bool _isUploadingMedia = false;
+
+  // For audio playback
+  AudioPlayer? _audioPlayer;
+  final bool _isPlayingAudio = false;
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
     super.initState();
     _currentUserId = supabase.auth.currentUser?.id;
-    debugPrint(
-      'ChatPage: Initializing for chatId: ${widget.chatId}, isGroupChat: ${widget.isGroupChat}',
-    );
 
+    // Load cached messages first for instant UI
+    _loadCachedMessages();
+
+    // If user is not logged in, show message and return
     if (_currentUserId == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -115,7 +120,7 @@ class _ChatPageState extends State<ChatPage> {
 
     _messagesSubscription = _messagesStream.listen(
       (data) {
-        if (!mounted) return; // ADDED: Check if mounted before setState
+        if (!mounted) return;
         data.sort(
           (a, b) =>
               (a['timestamp'] as String).compareTo(b['timestamp'] as String),
@@ -130,37 +135,33 @@ class _ChatPageState extends State<ChatPage> {
           _messages = data;
           _isLoadingMessages = false;
         });
+        _cacheMessages(); // Cache messages after fetching
 
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return; // ADDED: Check if mounted before scroll
-          if (_scrollController.hasClients) {
-            if (!_isInitialLoadComplete || wasAtBottom) {
-              _scrollController.jumpTo(
-                _scrollController.position.maxScrollExtent,
-              );
-              _isInitialLoadComplete = true;
-            }
+          if (!mounted) return;
+          if (_scrollController.hasClients &&
+              (!_isInitialLoadComplete || wasAtBottom)) {
+            _scrollController.jumpTo(
+              _scrollController.position.maxScrollExtent,
+            );
+            _isInitialLoadComplete = true;
           }
         });
 
-        final currentUserId = supabase.auth.currentUser?.id;
-        if (currentUserId != null) {
-          for (var message in data) {
-            if (message['type'] == 'call_invite' &&
-                message['sender_id'] != currentUserId &&
-                !(message['seen_by'] as List? ?? []).contains(currentUserId)) {
-              _showIncomingCallDialog(message);
-              _markMessageAsSeen(message['id'] as String);
-              break;
-            }
+        _markMessagesAsSeen();
+
+        for (final message in data) {
+          final type = message['type'] as String? ?? 'text';
+          final mediaUrl = message['media_url'] as String?;
+          if (type != 'text' && mediaUrl != null && mediaUrl.isNotEmpty) {
+            final fileName = mediaUrl.split('/').last;
+            _saveMediaToLocal(mediaUrl, fileName);
           }
         }
-        _markMessagesAsSeen();
       },
       onError: (error) {
         debugPrint("Error fetching messages stream: $error");
         if (mounted) {
-          // ADDED: Check if mounted before setState
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text('Failed to load messages in real-time.'),
@@ -174,7 +175,7 @@ class _ChatPageState extends State<ChatPage> {
     );
 
     _messageFocusNode.addListener(() {
-      if (!mounted) return; // ADDED: Check if mounted
+      if (!mounted) return;
       if (_messageFocusNode.hasFocus && _showEmojiPicker) {
         setState(() {
           _showEmojiPicker = false;
@@ -184,10 +185,7 @@ class _ChatPageState extends State<ChatPage> {
 
     _messageController.addListener(() {
       _handleTypingStatus();
-      if (mounted) {
-        // ADDED: Check if mounted
-        setState(() {});
-      }
+      if (mounted) setState(() {});
     });
 
     if (!widget.isGroupChat) {
@@ -199,14 +197,14 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
-    _messagesSubscription?.cancel(); // Cancel message stream subscription
-    _otherUserStatusSubscription
-        ?.cancel(); // Cancel other user status subscription
+    _messagesSubscription?.cancel();
+    _otherUserStatusSubscription?.cancel();
     _messageController.dispose();
     _audioRecorder.dispose();
     _messageFocusNode.dispose();
     _scrollController.dispose();
     _typingTimer?.cancel();
+    _audioPlayer?.dispose();
     if (_currentUserId != null) {
       _setTypingStatus(false);
     }
@@ -235,7 +233,6 @@ class _ChatPageState extends State<ChatPage> {
         }
       }
       if (mounted) {
-        // ADDED: Check if mounted before setState
         setState(() {
           _groupParticipants = tempParticipants;
           debugPrint('Fetched group participants: $_groupParticipants');
@@ -261,12 +258,9 @@ class _ChatPageState extends State<ChatPage> {
     _typingTimer?.cancel();
     if (isCurrentlyTyping) {
       _typingTimer = Timer(const Duration(seconds: 3), () {
-        if (mounted) {
-          // ADDED: Check if mounted
-          if (_isTypingLocally) {
-            _isTypingLocally = false;
-            _setTypingStatus(false);
-          }
+        if (mounted && _isTypingLocally) {
+          _isTypingLocally = false;
+          _setTypingStatus(false);
         }
       });
     }
@@ -276,7 +270,7 @@ class _ChatPageState extends State<ChatPage> {
     if (_currentUserId == null) return;
     try {
       await supabase
-          .from('users') // Assuming 'profiles' for typing status
+          .from('users')
           .update({
             'is_typing': isTyping,
             'last_active_at': DateTime.now().toIso8601String(),
@@ -289,32 +283,30 @@ class _ChatPageState extends State<ChatPage> {
 
   void _listenToOtherUserStatus() {
     _otherUserStatusSubscription = supabase
-        .from('profiles') // Assuming 'profiles' for typing status
+        .from('users')
         .stream(primaryKey: ['id'])
         .order('id', ascending: true)
         .listen((data) {
-          if (!mounted) return; // ADDED: Check if mounted before setState
-
-          final otherUserProfile = data.firstWhereOrNull(
+          if (!mounted) return;
+          final otherUserProfile = data.firstWhere(
             (profile) =>
                 (profile['display_name'] as String?) == widget.otherUserName ||
                 (profile['id'] as String?) != _currentUserId,
+            orElse: () => {},
           );
 
-          if (otherUserProfile != null) {
+          if (otherUserProfile.isNotEmpty) {
             final bool isTyping =
                 otherUserProfile['is_typing'] as bool? ?? false;
             final String? lastActive =
                 otherUserProfile['last_active_at'] as String?;
             String statusText = '';
-
             if (isTyping) {
               statusText = 'typing...';
             } else if (lastActive != null) {
               final lastActiveTime = DateTime.parse(lastActive);
               final now = DateTime.now();
               final difference = now.difference(lastActiveTime);
-
               if (difference.inMinutes < 1) {
                 statusText = 'online';
               } else if (difference.inHours < 24 &&
@@ -330,7 +322,6 @@ class _ChatPageState extends State<ChatPage> {
                     'last seen ${DateFormat('d MMM at jm').format(lastActiveTime)}';
               }
             }
-
             setState(() {
               _otherUserStatus = statusText;
             });
@@ -341,34 +332,32 @@ class _ChatPageState extends State<ChatPage> {
   Future<void> _deleteMessage(String messageId) async {
     try {
       await supabase.from('messages').delete().eq('id', messageId);
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Message deleted.')));
-      }
+      setState(() {
+        _messages.removeWhere((msg) => msg['id'] == messageId);
+      });
+      _cacheMessages(); // update cache
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Message deleted.')));
     } catch (e, st) {
       debugPrint('Error deleting message: $e\n$st');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Failed to delete message.')),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Failed to delete message.')),
+      );
     }
   }
 
   Future<void> _sendMessage({String type = 'text', String? mediaUrl}) async {
     final text = _messageController.text.trim();
-    if (text.isEmpty && mediaUrl == null && type == 'text' ||
+    if ((text.isEmpty && mediaUrl == null && type == 'text') ||
         _currentUserId == null) {
       return;
     }
-
     _isTypingLocally = false;
     _setTypingStatus(false);
 
     _messageController.clear();
     if (mounted) {
-      // ADDED: Check if mounted before setState
       setState(() {
         _showEmojiPicker = false;
         _selectedMediaFile = null;
@@ -381,7 +370,6 @@ class _ChatPageState extends State<ChatPage> {
     if (_replyingToMessage != null) {
       replyToMessageId = _replyingToMessage!['id'] as String;
       if (mounted) {
-        // ADDED: Check if mounted before setState
         setState(() {
           _replyingToMessage = null;
         });
@@ -389,20 +377,24 @@ class _ChatPageState extends State<ChatPage> {
     }
 
     try {
-      await supabase.from('messages').insert({
+      final Map<String, dynamic> messageData = {
         'chat_id': widget.chatId,
         'sender_id': _currentUserId,
-        'content': text,
         'type': type,
-        'media_url': mediaUrl,
         'timestamp': DateTime.now().toIso8601String(),
         'reply_to': replyToMessageId,
-        'is_deleted': false,
-        'is_disappearing': false,
-        'disappearing_after': null,
         'seen_by': [_currentUserId],
-        'contact_data': null,
-      });
+      };
+
+      if (type == 'text') {
+        messageData['content'] = text;
+      } else if (['image', 'video', 'audio', 'document'].contains(type)) {
+        messageData['media_url'] = mediaUrl;
+        messageData['content'] = text;
+      }
+
+      await supabase.from('messages').insert(messageData);
+      _cacheMessages(); // <-- Add this line
     } catch (e, st) {
       debugPrint('Error sending message: $e\n$st');
       if (mounted) {
@@ -422,7 +414,9 @@ class _ChatPageState extends State<ChatPage> {
       }
       return;
     }
-
+    setState(() {
+      _isUploadingMedia = true;
+    });
     try {
       final fileBytes = await file.readAsBytes();
       final fileExtension = file.path.split('.').last;
@@ -462,12 +456,19 @@ class _ChatPageState extends State<ChatPage> {
         );
       }
       await _sendMessage(type: type, mediaUrl: publicUrl);
+      await _saveMediaToLocal(publicUrl, fileName);
     } catch (e, st) {
       debugPrint('Error uploading or sending media: $e\n$st');
       if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Failed to send $type.')));
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isUploadingMedia = false;
+        });
       }
     }
   }
@@ -521,7 +522,6 @@ class _ChatPageState extends State<ChatPage> {
           );
         },
       );
-
       if (media != null) {
         String mediaType;
         if (media.path.endsWith('.mp4') || media.path.endsWith('.mov')) {
@@ -530,7 +530,6 @@ class _ChatPageState extends State<ChatPage> {
           mediaType = 'image';
         }
         if (mounted) {
-          // ADDED: Check if mounted before setState
           setState(() {
             _selectedMediaFile = media;
             _selectedMediaType = mediaType;
@@ -599,7 +598,6 @@ class _ChatPageState extends State<ChatPage> {
           );
         },
       );
-
       if (media != null) {
         String mediaType;
         if (media.path.endsWith('.mp4') || media.path.endsWith('.mov')) {
@@ -608,7 +606,6 @@ class _ChatPageState extends State<ChatPage> {
           mediaType = 'image';
         }
         if (mounted) {
-          // ADDED: Check if mounted before setState
           setState(() {
             _selectedMediaFile = media;
             _selectedMediaType = mediaType;
@@ -637,7 +634,6 @@ class _ChatPageState extends State<ChatPage> {
           type: FileType.audio,
           allowMultiple: false,
         );
-
         if (result != null && result.files.single.path != null) {
           final XFile audioFile = XFile(result.files.single.path!);
           await _uploadAndSendMessage(audioFile, 'audio');
@@ -670,41 +666,24 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _pickDocumentFile() async {
-    var storageStatus = await Permission.storage.request();
-    if (!storageStatus.isGranted) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Storage permission is required to pick documents.'),
-          ),
-        );
-      }
-      return;
-    }
-
     try {
       FilePickerResult? result = await FilePicker.platform.pickFiles(
         type: FileType.any,
         allowMultiple: false,
       );
-
       if (result != null && result.files.single.path != null) {
         final XFile documentFile = XFile(result.files.single.path!);
         await _uploadAndSendMessage(documentFile, 'document');
       } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Document picking cancelled.')),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Document picking cancelled.')),
+        );
       }
     } catch (e, st) {
       debugPrint('Error picking document file: $e\n$st');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Failed to pick document file.')),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Failed to pick document file.')),
+      );
     }
   }
 
@@ -722,7 +701,6 @@ class _ChatPageState extends State<ChatPage> {
             path: _audioPath!,
           );
           if (mounted) {
-            // ADDED: Check if mounted before setState
             setState(() {
               _isRecording = true;
             });
@@ -739,7 +717,7 @@ class _ChatPageState extends State<ChatPage> {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
                 content: Text(
-                  'Failed to start recording: Internal permission check failed.',
+                  'Failed to start recording: Permission check failed.',
                 ),
               ),
             );
@@ -769,7 +747,6 @@ class _ChatPageState extends State<ChatPage> {
     try {
       final path = await _audioRecorder.stop();
       if (mounted) {
-        // ADDED: Check if mounted before setState
         setState(() {
           _isRecording = false;
         });
@@ -799,7 +776,6 @@ class _ChatPageState extends State<ChatPage> {
 
   void _toggleEmojiPicker() {
     if (mounted) {
-      // ADDED: Check if mounted before setState
       setState(() {
         _showEmojiPicker = !_showEmojiPicker;
         if (_showEmojiPicker) {
@@ -811,10 +787,13 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  // UPDATED: Fix onEmojiSelected to append a single emoji.
   void _onEmojiSelected(Category category, Emoji emoji) {
-    _messageController.text += emoji.emoji;
-    _messageController.selection = TextSelection.fromPosition(
-      TextPosition(offset: _messageController.text.length),
+    final currentText = _messageController.text;
+    final newText = '$currentText${emoji.emoji}';
+    _messageController.value = TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(offset: newText.length),
     );
   }
 
@@ -827,11 +806,10 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   String _formatDateHeader(DateTime date) {
-    final now = DateTime.now();
+    final now = toIndianTime(DateTime.now().toUtc());
     final today = DateTime(now.year, now.month, now.day);
     final yesterday = DateTime(now.year, now.month, now.day - 1);
     final messageDate = DateTime(date.year, date.month, date.day);
-
     if (messageDate == today) {
       return 'Today';
     } else if (messageDate == yesterday) {
@@ -845,7 +823,6 @@ class _ChatPageState extends State<ChatPage> {
 
   Future<void> _markMessagesAsSeen() async {
     if (_currentUserId == null) return;
-
     final List<String> messageIdsToMark = [];
     for (var message in _messages) {
       final String senderId = message['sender_id'] as String;
@@ -855,7 +832,6 @@ class _ChatPageState extends State<ChatPage> {
         messageIdsToMark.add(message['id'] as String);
       }
     }
-
     if (messageIdsToMark.isNotEmpty) {
       try {
         await supabase
@@ -874,12 +850,12 @@ class _ChatPageState extends State<ChatPage> {
   Future<void> _markMessageAsSeen(String messageId) async {
     final currentUserId = supabase.auth.currentUser?.id;
     if (currentUserId == null) return;
-
     try {
-      final message = _messages.firstWhereOrNull(
+      final message = _messages.firstWhere(
         (msg) => msg['id'] == messageId,
+        orElse: () => {},
       );
-      if (message != null) {
+      if (message.isNotEmpty) {
         final List<String> currentSeenBy =
             (message['seen_by'] as List?)?.cast<String>() ?? [];
         if (!currentSeenBy.contains(currentUserId)) {
@@ -896,121 +872,43 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  Future<void> _showIncomingCallDialog(
-    Map<String, dynamic> callInviteMessage,
-  ) async {
-    if (!mounted) return; // ADDED: Check if mounted before showing dialog
+  Future<String?> _getOtherUserId() async {
+    // For group chat, you may want to return null or handle differently
+    if (widget.isGroupChat) return null;
+    // Get the other user's id from chat_participants (excluding current user)
+    final participants = await supabase
+        .from('chat_participants')
+        .select('user_id')
+        .eq('chat_id', widget.chatId)
+        .neq('user_id', _currentUserId!);
+    if (participants.isEmpty) return null;
+    return participants[0]['user_id'] as String?;
+  }
 
-    if (Navigator.of(context).canPop() &&
-        ModalRoute.of(context) is PopupRoute) {
-      debugPrint(
-        'Skipping incoming call dialog: another dialog is already open.',
-      );
-      return;
-    }
-
-    final callerName =
-        callInviteMessage['contact_data']['caller_name'] as String? ??
-        'Unknown Caller';
-    final callType =
-        callInviteMessage['contact_data']['call_type'] as String? ?? 'audio';
-    final callerProfileUrl =
-        callInviteMessage['contact_data']['caller_profile_url'] as String?;
-    final incomingChatId = callInviteMessage['chat_id'] as String;
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          backgroundColor: AppColors.surface,
-          title: Text(
-            'Incoming ${callType == 'audio' ? 'Audio' : 'Video'} Call',
-            style: const TextStyle(color: AppColors.textPrimary),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CircleAvatar(
-                radius: 40,
-                backgroundColor: AppColors.primary,
-                backgroundImage:
-                    callerProfileUrl != null && callerProfileUrl.isNotEmpty
-                        ? CachedNetworkImageProvider(callerProfileUrl)
-                        : const AssetImage(_defaultProfileImageAsset)
-                            as ImageProvider,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                callerName,
-                style: const TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              Text(
-                callType == 'audio' ? 'Audio Call' : 'Video Call',
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 14,
-                ),
-              ),
-            ],
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () {
-                Navigator.of(dialogContext).pop();
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Call declined.')),
-                  );
-                }
-              },
-              child: const Text('Decline', style: TextStyle(color: Colors.red)),
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.of(dialogContext).pop();
-                if (mounted) {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder:
-                          (ctx) => CallScreen(
-                            chatId: incomingChatId,
-                            otherUserId:
-                                callInviteMessage['sender_id'] as String,
-                            otherUserName: callerName,
-                            otherUserProfileUrl: callerProfileUrl,
-                            isGroupChat: widget.isGroupChat,
-                            callType:
-                                callType == 'audio'
-                                    ? CallType.audio
-                                    : CallType.video,
-                            isIncomingCall: true,
-                            offerSdp:
-                                callInviteMessage['content']
-                                    as String?, // <-- Pass offerSdp if available
-                          ),
-                    ),
-                  );
-                }
-              },
-              child: const Text(
-                'Accept',
-                style: TextStyle(color: AppColors.primary),
-              ),
-            ),
-          ],
-        );
-      },
-    );
+  // UPDATED: First get other user’s id then query their phone number.
+  Future<String?> _getOtherUserPhoneNumber() async {
+    if (widget.isGroupChat) return null;
+    // Get the other user's id from chat_participants
+    final participants = await supabase
+        .from('chat_participants')
+        .select('user_id')
+        .eq('chat_id', widget.chatId)
+        .neq('user_id', _currentUserId!);
+    if (participants.isEmpty) return null;
+    final otherUserId = participants[0]['user_id'];
+    // Now get the phone from users table
+    final userRes =
+        await supabase
+            .from('users')
+            .select('phone')
+            .eq('id', otherUserId)
+            .maybeSingle();
+    return userRes?['phone'] as String?;
   }
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     if (_currentUserId == null) {
       return const Scaffold(
         backgroundColor: AppColors.background,
@@ -1019,7 +917,6 @@ class _ChatPageState extends State<ChatPage> {
         ),
       );
     }
-
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -1033,25 +930,77 @@ class _ChatPageState extends State<ChatPage> {
                 Navigator.pop(context);
               },
             ),
-            CircleAvatar(
-              radius: 18,
-              backgroundColor: AppColors.surface,
-              backgroundImage:
-                  widget.otherUserProfileUrl != null &&
-                          widget.otherUserProfileUrl!.isNotEmpty
-                      ? CachedNetworkImageProvider(widget.otherUserProfileUrl!)
-                      : const AssetImage(_defaultProfileImageAsset)
-                          as ImageProvider,
+            GestureDetector(
+              onTap: () async {
+                if (widget.isGroupChat) {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder:
+                          (context) =>
+                              CreateGroupPage(existingChatId: widget.chatId),
+                    ),
+                  );
+                } else {
+                  final otherUserId = await _getOtherUserId();
+                  if (otherUserId != null) {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder:
+                            (context) => UserProfilePage(userId: otherUserId),
+                      ),
+                    );
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Could not find user profile.'),
+                      ),
+                    );
+                  }
+                }
+              },
+              child: CircleAvatar(
+                radius: 18,
+                backgroundColor: AppColors.surface,
+                backgroundImage:
+                    widget.otherUserProfileUrl != null &&
+                            widget.otherUserProfileUrl!.isNotEmpty
+                        ? CachedNetworkImageProvider(
+                          widget.otherUserProfileUrl!,
+                        )
+                        : const AssetImage(_defaultProfileImageAsset)
+                            as ImageProvider,
+              ),
             ),
           ],
         ),
         title: GestureDetector(
-          onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('View ${widget.otherUserName}\'s profile'),
-              ),
-            );
+          onTap: () async {
+            if (widget.isGroupChat) {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder:
+                      (context) =>
+                          CreateGroupPage(existingChatId: widget.chatId),
+                ),
+              );
+            } else {
+              final otherUserId = await _getOtherUserId();
+              if (otherUserId != null) {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => UserProfilePage(userId: otherUserId),
+                  ),
+                );
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Could not find user profile.')),
+                );
+              }
+            }
           },
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1074,100 +1023,23 @@ class _ChatPageState extends State<ChatPage> {
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.videocam, color: Colors.white),
-            onPressed: () {
-              String otherUserId =
-                  widget.isGroupChat
-                      ? '' // For group, handle differently
-                      : (_currentUserId == null
-                          ? ''
-                          : widget.chatId
-                              .replaceAll(_currentUserId!, '')
-                              .replaceAll('-', ''));
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder:
-                      (context) => CallScreen(
-                        chatId: widget.chatId,
-                        otherUserId: otherUserId,
-                        otherUserName: widget.otherUserName,
-                        otherUserProfileUrl: widget.otherUserProfileUrl,
-                        isGroupChat: widget.isGroupChat,
-                        callType: CallType.video,
-                        isIncomingCall: false,
-                      ),
-                ),
-              );
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.call, color: Colors.white),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder:
-                      (context) => CallScreen(
-                        isIncomingCall: false,
-                        chatId: widget.chatId,
-                        otherUserId: '',
-                        otherUserName: widget.otherUserName,
-                        otherUserProfileUrl: widget.otherUserProfileUrl,
-                        isGroupChat: widget.isGroupChat,
-                        callType: CallType.audio,
-                      ),
-                ),
-              );
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.more_vert, color: Colors.white),
-            onPressed: () {
-              showMenu(
-                context: context,
-                position: RelativeRect.fromLTRB(
-                  MediaQuery.of(context).size.width - 50,
-                  AppBar().preferredSize.height,
-                  0,
-                  0,
-                ),
-                items: <PopupMenuEntry>[
-                  const PopupMenuItem(
-                    value: 'view_contact',
-                    child: Text('View Contact'),
-                  ),
-                  if (widget.isGroupChat)
-                    const PopupMenuItem(
-                      value: 'group_info',
-                      child: Text('Group Info'),
-                    ),
-                  const PopupMenuItem(
-                    value: 'media_links_docs',
-                    child: Text('Media, links, and docs'),
-                  ),
-                  const PopupMenuItem(value: 'search', child: Text('Search')),
-                  const PopupMenuItem(
-                    value: 'mute_notifications',
-                    child: Text('Mute notifications'),
-                  ),
-                  const PopupMenuItem(
-                    value: 'disappearing_messages',
-                    child: Text('Disappearing messages'),
-                  ),
-                  const PopupMenuItem(
-                    value: 'wallpaper',
-                    child: Text('Wallpaper'),
-                  ),
-                  const PopupMenuItem(value: 'more', child: Text('More')),
-                ],
-              ).then((value) {
-                if (value != null) {
-                  ScaffoldMessenger.of(
-                    context,
-                  ).showSnackBar(SnackBar(content: Text('$value selected')));
-                }
-              });
+            icon: const Icon(Icons.phone, color: Colors.white),
+            onPressed: () async {
+              final String? phoneNumber = await _getOtherUserPhoneNumber();
+              if (phoneNumber == null || phoneNumber.isEmpty) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Phone number not available.')),
+                );
+                return;
+              }
+              final Uri telUri = Uri(scheme: 'tel', path: phoneNumber);
+              if (await canLaunchUrl(telUri)) {
+                await launchUrl(telUri);
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Cannot launch phone dialer.')),
+                );
+              }
             },
           ),
         ],
@@ -1176,7 +1048,7 @@ class _ChatPageState extends State<ChatPage> {
         children: [
           Expanded(
             child:
-                _isLoadingMessages
+                (_isLoadingMessages && _messages.isEmpty)
                     ? const Center(
                       child: CircularProgressIndicator(
                         color: AppColors.secondary,
@@ -1199,13 +1071,9 @@ class _ChatPageState extends State<ChatPage> {
                       itemBuilder: (context, index) {
                         final message = _messages[index];
                         final isSender = message['sender_id'] == _currentUserId;
-                        final messageTime = DateTime.parse(
-                          message['timestamp'],
-                        );
-                        final String formattedTime = DateFormat(
-                          'jm',
-                        ).format(messageTime.toLocal());
-
+                        final messageTime = DateTime.parse(message['timestamp']).toUtc();
+                        final DateTime istTime = toIndianTime(messageTime);
+                        final String formattedTime = DateFormat('jm').format(istTime);
                         bool showDateHeader = false;
                         if (index == 0) {
                           showDateHeader = true;
@@ -1217,7 +1085,6 @@ class _ChatPageState extends State<ChatPage> {
                             showDateHeader = true;
                           }
                         }
-
                         String? senderDisplayName;
                         String? senderProfileUrl;
                         if (widget.isGroupChat && !isSender) {
@@ -1226,51 +1093,42 @@ class _ChatPageState extends State<ChatPage> {
                           senderDisplayName = senderInfo?['display_name'];
                           senderProfileUrl = senderInfo?['profile_url'];
                         }
-
                         String? repliedToContent;
                         final String? replyToMessageId =
                             message['reply_to'] as String?;
                         if (replyToMessageId != null) {
-                          final repliedMessage = _messages.firstWhereOrNull(
+                          final repliedMessage = _messages.firstWhere(
                             (msg) => msg['id'] == replyToMessageId,
+                            orElse: () => {},
                           );
-                          if (repliedMessage != null) {
+                          if (repliedMessage.isNotEmpty) {
                             final String repliedType =
                                 repliedMessage['type'] as String? ?? 'text';
                             final String repliedMessageText =
                                 repliedMessage['content'] as String? ?? '';
                             final String? repliedMediaUrl =
                                 repliedMessage['media_url'] as String?;
-
                             if (repliedType == 'text') {
                               repliedToContent = repliedMessageText;
                             } else if (repliedType == 'image') {
-                              repliedToContent = 'Image';
-                              if (repliedMessageText.isNotEmpty) {
-                                repliedToContent += ': $repliedMessageText';
-                              }
+                              repliedToContent =
+                                  'Image${repliedMessageText.isNotEmpty ? ': $repliedMessageText' : ''}';
                             } else if (repliedType == 'video') {
-                              repliedToContent = 'Video';
-                              if (repliedMessageText.isNotEmpty) {
-                                repliedToContent += ': $repliedMessageText';
-                              }
+                              repliedToContent =
+                                  'Video${repliedMessageText.isNotEmpty ? ': $repliedMessageText' : ''}';
                             } else if (repliedType == 'audio') {
-                              repliedToContent = 'Audio';
-                              if (repliedMessageText.isNotEmpty) {
-                                repliedToContent += ': $repliedMessageText';
-                              }
+                              repliedToContent =
+                                  'Audio${repliedMessageText.isNotEmpty ? ': $repliedMessageText' : ''}';
                             } else if (repliedType == 'document') {
-                              repliedToContent = 'Document';
-                              if (repliedMessageText.isNotEmpty) {
-                                repliedToContent += ': $repliedMessageText';
-                              } else if (repliedMediaUrl != null) {
-                                repliedToContent +=
-                                    ': ${Uri.decodeComponent(repliedMediaUrl.split('/').last)}';
-                              }
+                              repliedToContent =
+                                  'Document${repliedMessageText.isNotEmpty
+                                      ? ': $repliedMessageText'
+                                      : repliedMediaUrl != null
+                                      ? ': ${Uri.decodeComponent(repliedMediaUrl.split('/').last)}'
+                                      : ''}';
                             }
                           }
                         }
-
                         return Column(
                           crossAxisAlignment:
                               isSender
@@ -1362,13 +1220,10 @@ class _ChatPageState extends State<ChatPage> {
                                     [],
                                 currentUserId: _currentUserId!,
                                 onMediaTap: (url, type) {
-                                  _showFullScreenMedia(url, type);
+                                  // Implement media tap if required.
                                 },
                                 onDocumentTap: (url, fileName) {
-                                  _downloadAndOpenFile(
-                                    url,
-                                    fileName ?? 'Document',
-                                  );
+                                  // Implement document tap if required.
                                 },
                                 onLongPress: (messageId) {
                                   _showMessageOptions(
@@ -1493,11 +1348,8 @@ class _ChatPageState extends State<ChatPage> {
             child: SizedBox(
               height: 250,
               child: EmojiPicker(
-                textEditingController: _messageController,
                 onEmojiSelected: (category, emoji) {
-                  if (category != null) {
-                    _onEmojiSelected(category, emoji);
-                  }
+                  _onEmojiSelected(category!, emoji);
                 },
                 onBackspacePressed: _onBackspacePressed,
                 config: const Config(
@@ -1510,6 +1362,11 @@ class _ChatPageState extends State<ChatPage> {
               ),
             ),
           ),
+          if (_isUploadingMedia)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8.0),
+              child: LinearProgressIndicator(),
+            ),
         ],
       ),
     );
@@ -1517,22 +1374,19 @@ class _ChatPageState extends State<ChatPage> {
 
   Widget _buildReplyInputPreview() {
     if (_replyingToMessage == null) return const SizedBox.shrink();
-
     final repliedToSenderId = _replyingToMessage!['sender_id'] as String;
     final repliedToContent = _replyingToMessage!['content'] as String;
     final bool isRepliedToMe = repliedToSenderId == _currentUserId;
-
     String repliedToName = isRepliedToMe ? 'You' : widget.otherUserName;
     if (widget.isGroupChat && !isRepliedToMe) {
       final senderInfo = _groupParticipants[repliedToSenderId];
       repliedToName = senderInfo?['display_name'] ?? 'Unknown User';
     }
-
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       margin: const EdgeInsets.only(bottom: 8, left: 8, right: 8),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: AppColors.surface.withOpacity(0.7),
         borderRadius: BorderRadius.circular(12),
         border: Border(left: BorderSide(color: AppColors.primary, width: 4)),
       ),
@@ -1573,55 +1427,6 @@ class _ChatPageState extends State<ChatPage> {
                 _replyingToMessage = null;
               });
             },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildReplyPreview(String replyToMessageId) {
-    final repliedMessage = _messages.firstWhereOrNull(
-      (msg) => msg['id'] == replyToMessageId,
-    );
-
-    if (repliedMessage == null) {
-      return const SizedBox.shrink();
-    }
-
-    final repliedToSenderId = repliedMessage['sender_id'] as String;
-    final repliedToContent = repliedMessage['content'] as String;
-    final bool isRepliedToMe = repliedToSenderId == _currentUserId;
-
-    String repliedToName = isRepliedToMe ? 'You' : widget.otherUserName;
-    if (widget.isGroupChat && !isRepliedToMe) {
-      final senderInfo = _groupParticipants[repliedToSenderId];
-      repliedToName = senderInfo?['display_name'] ?? 'Unknown User';
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(8),
-      margin: const EdgeInsets.only(bottom: 4),
-      decoration: BoxDecoration(
-        color: AppColors.background.withOpacity(0.7),
-        borderRadius: BorderRadius.circular(8),
-        border: Border(left: BorderSide(color: AppColors.primary, width: 3)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Replying to $repliedToName',
-            style: const TextStyle(
-              fontWeight: FontWeight.bold,
-              color: AppColors.primary,
-              fontSize: 11,
-            ),
-          ),
-          Text(
-            repliedToContent,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: AppColors.textPrimary, fontSize: 10),
           ),
         ],
       ),
@@ -1695,7 +1500,11 @@ class _ChatPageState extends State<ChatPage> {
                 ? CircleAvatar(
                   backgroundColor: AppColors.secondary,
                   child: IconButton(
-                    icon: const Icon(Icons.send, color: Colors.white),
+                    icon: const Icon(
+                      Icons.send,
+                      color: Colors.white,
+                      semanticLabel: 'Send message',
+                    ),
                     onPressed: () {
                       if (_selectedMediaFile != null) {
                         _uploadAndSendMessage(
@@ -1785,36 +1594,7 @@ class _ChatPageState extends State<ChatPage> {
                       _pickAudioFile();
                     },
                   ),
-                  _buildAttachmentIcon(
-                    Icons.location_on,
-                    'Location',
-                    Colors.green,
-                    () {
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Location not implemented.'),
-                          ),
-                        );
-                      }
-                      Navigator.pop(context);
-                    },
-                  ),
-                  _buildAttachmentIcon(
-                    Icons.person,
-                    'Contact',
-                    Colors.blue,
-                    () {
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Contact sharing not implemented.'),
-                          ),
-                        );
-                      }
-                      Navigator.pop(context);
-                    },
-                  ),
+                  // Removed "Location" and "Contact" icons.
                 ],
               ),
             ],
@@ -1844,114 +1624,6 @@ class _ChatPageState extends State<ChatPage> {
         Text(text, style: const TextStyle(color: AppColors.textPrimary)),
       ],
     );
-  }
-
-  void _showFullScreenMedia(String mediaUrl, String mediaType) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (BuildContext context) {
-          return Scaffold(
-            backgroundColor: Colors.black,
-            appBar: AppBar(
-              backgroundColor: Colors.black,
-              iconTheme: const IconThemeData(color: Colors.white),
-            ),
-            body: Center(
-              child:
-                  mediaType == 'image'
-                      ? CachedNetworkImage(
-                        imageUrl: mediaUrl,
-                        placeholder:
-                            (context, url) => const CircularProgressIndicator(
-                              color: AppColors.secondary,
-                            ),
-                        errorWidget:
-                            (context, url, error) => const Icon(
-                              Icons.error,
-                              color: AppColors.error,
-                              size: 50,
-                            ),
-                      )
-                      : mediaType == 'video'
-                      ? _FullScreenVideoPlayer(videoUrl: mediaUrl)
-                      : const Text(
-                        'Unsupported media type',
-                        style: TextStyle(color: Colors.white),
-                      ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Future<void> _downloadAndOpenFile(String url, String fileName) async {
-    if (url.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Document URL is empty.')));
-      }
-      return;
-    }
-
-    try {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Downloading $fileName...')));
-      }
-
-      final uri = Uri.parse(url);
-      final int publicIndex = uri.pathSegments.indexOf('public');
-      if (publicIndex == -1 || publicIndex + 1 >= uri.pathSegments.length) {
-        throw Exception('Invalid Supabase public URL format for download.');
-      }
-      final String storagePath = uri.pathSegments
-          .sublist(publicIndex + 1)
-          .join('/');
-
-      final response = await supabase.storage
-          .from('chatmedia')
-          .download(storagePath);
-
-      if (response.isNotEmpty) {
-        final directory = await getApplicationDocumentsDirectory();
-        final filePath = '${directory.path}/$fileName';
-        final file = File(filePath);
-        await file.writeAsBytes(response);
-
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Downloaded $fileName to $filePath')),
-          );
-        }
-
-        final result = await OpenFilex.open(filePath);
-        if (mounted) {
-          if (result.type != ResultType.done) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Could not open file: ${result.message}')),
-            );
-          }
-        }
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Failed to download document: Empty response.'),
-            ),
-          );
-        }
-      }
-    } catch (e, st) {
-      debugPrint('Error downloading or opening document: $e\n$st');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to download or open $fileName.')),
-        );
-      }
-    }
   }
 
   void _showMessageOptions(
@@ -1997,13 +1669,10 @@ class _ChatPageState extends State<ChatPage> {
                     orElse: () => {},
                   );
                   if (messageToReply.isNotEmpty) {
-                    if (mounted) {
-                      // ADDED: Check if mounted before setState
-                      setState(() {
-                        _replyingToMessage = messageToReply;
-                        _messageFocusNode.requestFocus();
-                      });
-                    }
+                    setState(() {
+                      _replyingToMessage = messageToReply;
+                      _messageFocusNode.requestFocus();
+                    });
                   }
                 },
               ),
@@ -2015,9 +1684,20 @@ class _ChatPageState extends State<ChatPage> {
                 ),
                 onTap: () {
                   Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Copy not implemented yet.')),
+                  final message = _messages.firstWhere(
+                    (msg) => msg['id'] == messageId,
+                    orElse: () => {},
                   );
+                  if (message.isNotEmpty && message['content'] != null) {
+                    Clipboard.setData(ClipboardData(text: message['content']));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Message copied!')),
+                    );
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Nothing to copy.')),
+                    );
+                  }
                 },
               ),
             ],
@@ -2025,6 +1705,40 @@ class _ChatPageState extends State<ChatPage> {
         );
       },
     );
+  }
+
+  // NEW: Cache messages locally
+  Future<void> _cacheMessages() async {
+    final prefs = await SharedPreferences.getInstance();
+    prefs.setString('chat_${widget.chatId}', jsonEncode(_messages));
+  }
+
+  // NEW: Load cached messages if available
+  Future<void> _loadCachedMessages() async {
+    final prefs = await SharedPreferences.getInstance();
+    final cached = prefs.getString('chat_${widget.chatId}');
+    if (cached != null) {
+      setState(() {
+        _messages =
+            (jsonDecode(cached) as List<dynamic>).cast<Map<String, dynamic>>();
+        _isLoadingMessages = false;
+      });
+    }
+  }
+
+  Future<String> _saveMediaToLocal(String url, String fileName) async {
+    final dir = await getApplicationDocumentsDirectory();
+    final file = File('${dir.path}/$fileName');
+    if (!await file.exists()) {
+      final response = await http.get(Uri.parse(url));
+      await file.writeAsBytes(response.bodyBytes);
+    }
+    return file.path;
+  }
+
+  // Add this helper function
+  DateTime toIndianTime(DateTime utcTime) {
+    return utcTime.add(const Duration(hours: 5, minutes: 30));
   }
 }
 
@@ -2073,9 +1787,8 @@ class _MessageBubbleState extends State<MessageBubble> {
   void _initMediaPlayers() {
     final String type = widget.message['type'] as String? ?? 'text';
     final String? mediaUrl = widget.message['media_url'] as String?;
-
     if (type == 'video' && mediaUrl != null && mediaUrl.isNotEmpty) {
-      _videoController = VideoPlayerController.networkUrl(Uri.parse(mediaUrl));
+      _videoController = VideoPlayerController.network(mediaUrl);
       _initializeVideoPlayerFuture = _videoController?.initialize().catchError((
         e,
         st,
@@ -2105,24 +1818,22 @@ class _MessageBubbleState extends State<MessageBubble> {
       });
       _audioPlayer?.playerStateStream.listen(
         (state) {
-          if (mounted) {
-            // ADDED: Check if mounted before setState
-            final playing = state.playing;
-            if (playing != _isPlayingAudio) {
-              setState(() {
-                _isPlayingAudio = playing;
-              });
-            }
-            if (state.processingState == ProcessingState.completed) {
-              setState(() {
-                _isPlayingAudio = false;
-              });
-              _audioPlayer?.seek(Duration.zero);
-            }
+          if (!mounted) return;
+          final playing = state.playing;
+          if (playing != _isPlayingAudio) {
+            setState(() {
+              _isPlayingAudio = playing;
+            });
+          }
+          if (state.processingState == ProcessingState.completed) {
+            setState(() {
+              _isPlayingAudio = false;
+            });
+            _audioPlayer?.seek(Duration.zero);
           }
         },
         onError: (e) {
-          debugPrint('JustAudio player state stream error: $e');
+          debugPrint('Audio player error: $e');
           SchedulerBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
@@ -2174,12 +1885,8 @@ class _MessageBubbleState extends State<MessageBubble> {
     }
 
     return GestureDetector(
-      onLongPress: () {
-        widget.onLongPress(widget.message['id'] as String);
-      },
-      onTap: () {
-        widget.onTap(widget.message);
-      },
+      onLongPress: () => widget.onLongPress(widget.message['id'] as String),
+      onTap: () => widget.onTap(widget.message),
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
         alignment:
@@ -2277,7 +1984,6 @@ class _MessageBubbleState extends State<MessageBubble> {
 
   Widget _buildMessageContent(String type, String content, String? mediaUrl) {
     Widget messageContentWidget;
-
     switch (type) {
       case 'text':
         messageContentWidget = Text(
@@ -2295,27 +2001,35 @@ class _MessageBubbleState extends State<MessageBubble> {
             if (mediaUrl != null && mediaUrl.isNotEmpty)
               GestureDetector(
                 onTap: () {
-                  widget.onMediaTap(mediaUrl, 'image');
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => FullScreenImageViewer(imageUrl: mediaUrl),
+                    ),
+                  );
                 },
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: CachedNetworkImage(
-                    imageUrl: mediaUrl,
-                    height: 200,
-                    width: 200,
-                    fit: BoxFit.cover,
-                    placeholder:
-                        (context, url) => const Center(
-                          child: CircularProgressIndicator(
-                            color: AppColors.secondary,
+                child: Hero(
+                  tag: mediaUrl,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: CachedNetworkImage(
+                      imageUrl: mediaUrl,
+                      height: 200,
+                      width: 200,
+                      fit: BoxFit.cover,
+                      placeholder:
+                          (context, url) => const Center(
+                            child: CircularProgressIndicator(
+                              color: AppColors.secondary,
+                            ),
                           ),
-                        ),
-                    errorWidget:
-                        (context, url, error) => const Icon(
-                          Icons.broken_image,
-                          color: AppColors.error,
-                          size: 50,
-                        ),
+                      errorWidget:
+                          (context, url, error) => const Icon(
+                            Icons.broken_image,
+                            color: AppColors.error,
+                            size: 50,
+                          ),
+                    ),
                   ),
                 ),
               ),
@@ -2351,7 +2065,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                     onTap: () async {
                       if (_audioPlayer == null) {
                         debugPrint(
-                          'Audio player not initialized or media URL is null/empty.',
+                          'Audio player not initialized or media URL is missing.',
                         );
                         if (mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -2406,7 +2120,6 @@ class _MessageBubbleState extends State<MessageBubble> {
                                 ? 0.0
                                 : position.inMilliseconds.toDouble() /
                                     duration.inMilliseconds;
-
                         return SliderTheme(
                           data: SliderTheme.of(context).copyWith(
                             trackHeight: 2.0,
@@ -2496,9 +2209,7 @@ class _MessageBubbleState extends State<MessageBubble> {
           children: [
             if (mediaUrl != null && mediaUrl.isNotEmpty)
               GestureDetector(
-                onTap: () {
-                  widget.onMediaTap(mediaUrl, 'video');
-                },
+                onTap: () => widget.onMediaTap(mediaUrl, 'video'),
                 child: FutureBuilder(
                   future: _initializeVideoPlayerFuture,
                   builder: (context, snapshot) {
@@ -2523,7 +2234,6 @@ class _MessageBubbleState extends State<MessageBubble> {
                                 ),
                                 onPressed: () {
                                   if (mounted) {
-                                    // ADDED: Check if mounted before setState
                                     setState(() {
                                       _videoController!.play();
                                     });
@@ -2536,8 +2246,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                     } else if (snapshot.connectionState ==
                             ConnectionState.done &&
                         (_videoController == null ||
-                            !(_videoController?.value.isInitialized ??
-                                false))) {
+                            !_videoController!.value.isInitialized)) {
                       return const Icon(
                         Icons.error,
                         color: AppColors.error,
@@ -2648,7 +2357,7 @@ class _FullScreenVideoPlayerState extends State<_FullScreenVideoPlayer> {
   @override
   void initState() {
     super.initState();
-    _controller = VideoPlayerController.networkUrl(Uri.parse(widget.videoUrl));
+    _controller = VideoPlayerController.network(widget.videoUrl);
     _initializeVideoPlayerFuture = _controller.initialize();
     _controller.setLooping(true);
     _controller.play();
@@ -2689,13 +2398,11 @@ class _FullScreenVideoPlayerState extends State<_FullScreenVideoPlayer> {
 
 class _ControlsOverlay extends StatelessWidget {
   const _ControlsOverlay({required this.controller});
-
   static const List<Duration> _exampleChapterTimes = <Duration>[
     Duration(minutes: 5, seconds: 0),
     Duration(minutes: 10, seconds: 0),
     Duration(minutes: 15, seconds: 0),
   ];
-
   final VideoPlayerController controller;
 
   @override
@@ -2747,6 +2454,27 @@ class _ControlsOverlay extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class FullScreenImageViewer extends StatelessWidget {
+  final String imageUrl;
+  const FullScreenImageViewer({super.key, required this.imageUrl});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () => Navigator.pop(context),
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Center(
+          child: Hero(
+            tag: imageUrl,
+            child: InteractiveViewer(child: Image.network(imageUrl)),
+          ),
+        ),
+      ),
     );
   }
 }

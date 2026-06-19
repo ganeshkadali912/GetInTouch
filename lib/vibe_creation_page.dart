@@ -242,9 +242,13 @@ class _VibeCreationPageState extends State<VibeCreationPage> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      body: Stack(
-        children: [
-          Column(
+      resizeToAvoidBottomInset: true, // <-- Add this line
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(context).viewInsets.bottom,
+          ),
+          child: Column(
             children: [
               Align(
                 alignment: Alignment.topLeft,
@@ -260,74 +264,71 @@ class _VibeCreationPageState extends State<VibeCreationPage> {
                       Navigator.pop(
                         context,
                         false,
-                      ); // Pop with false if not deleting/sharing
+                      );
                     },
                   ),
                 ),
               ),
               const SizedBox(height: 20),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      width: MediaQuery.of(context).size.width * 0.7,
-                      child: TextField(
-                        controller: _vibeController,
-                        focusNode: _vibeFocusNode,
-                        style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 18,
-                        ),
-                        decoration: InputDecoration(
-                          hintText: _currentHintText,
-                          hintStyle: const TextStyle(
-                            color: AppColors.textSecondary,
-                          ),
-                          border: InputBorder.none,
-                          isDense: true,
-                          contentPadding: EdgeInsets.zero,
-                        ),
-                        maxLines: null,
-                        keyboardType: TextInputType.multiline,
-                        textAlign: TextAlign.center,
-                        cursorColor: AppColors.secondary,
-                      ),
+              // Remove Expanded and use SizedBox for spacing
+              Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
                     ),
-                    const SizedBox(height: 20),
-                    CircleAvatar(
-                      radius: 40,
-                      backgroundColor: AppColors.accent,
-                      backgroundImage:
-                          userProfileUrl.isNotEmpty
-                              ? NetworkImage(userProfileUrl)
-                              : null,
-                      child:
-                          userProfileUrl.isEmpty
-                              ? Text(
-                                userDisplayName.isNotEmpty
-                                    ? userDisplayName[0].toUpperCase()
-                                    : '?',
-                                style: const TextStyle(
-                                  fontSize: 30,
-                                  color: AppColors.textPrimary,
-                                ),
-                              )
-                              : null,
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(20),
                     ),
-                    const SizedBox(height: 20),
-                  ],
-                ),
+                    width: MediaQuery.of(context).size.width * 0.7,
+                    child: TextField(
+                      controller: _vibeController,
+                      focusNode: _vibeFocusNode,
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 18,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: _currentHintText,
+                        hintStyle: const TextStyle(
+                          color: AppColors.textSecondary,
+                        ),
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                      maxLines: null,
+                      keyboardType: TextInputType.multiline,
+                      textAlign: TextAlign.center,
+                      cursorColor: AppColors.secondary,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  CircleAvatar(
+                    radius: 40,
+                    backgroundColor: AppColors.accent,
+                    backgroundImage:
+                        userProfileUrl.isNotEmpty
+                            ? NetworkImage(userProfileUrl)
+                            : null,
+                    child: userProfileUrl.isEmpty
+                        ? Text(
+                            userDisplayName.isNotEmpty
+                                ? userDisplayName[0].toUpperCase()
+                                : '?',
+                            style: const TextStyle(
+                              fontSize: 30,
+                              color: AppColors.textPrimary,
+                            ),
+                          )
+                        : null,
+                  ),
+                  const SizedBox(height: 20),
+                ],
               ),
-              // Bottom section (Delete Vibe button or Followers you follow back, and Share button)
               Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16.0,
@@ -336,13 +337,11 @@ class _VibeCreationPageState extends State<VibeCreationPage> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    // Conditional "Delete Vibe" button
-                    if (hasInitialVibe) // Only show if there's an existing vibe
+                    if (hasInitialVibe)
                       TextButton(
                         onPressed: _isLoading ? null : _deleteVibe,
                         style: TextButton.styleFrom(
-                          foregroundColor:
-                              AppColors.error, // Red color for delete
+                          foregroundColor: AppColors.error,
                         ),
                         child: const Text(
                           'Delete Vibe',
@@ -354,7 +353,7 @@ class _VibeCreationPageState extends State<VibeCreationPage> {
                       )
                     else
                       const Text(
-                        'Followers you follow back', // Only show if no initial vibe
+                        'Followers you follow back',
                         style: TextStyle(
                           color: AppColors.textSecondary,
                           fontSize: 16,
@@ -373,31 +372,29 @@ class _VibeCreationPageState extends State<VibeCreationPage> {
                           vertical: 10,
                         ),
                       ),
-                      child:
-                          _isLoading
-                              ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  color: Colors.white,
-                                  strokeWidth: 2,
-                                ),
-                              )
-                              : const Text(
-                                'Share',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                ),
+                      child: _isLoading
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2,
                               ),
+                            )
+                          : const Text(
+                              'Share',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                     ),
                   ],
                 ),
               ),
-              SizedBox(height: MediaQuery.of(context).viewInsets.bottom),
             ],
           ),
-        ],
+        ),
       ),
     );
   }

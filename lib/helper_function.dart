@@ -2,7 +2,7 @@
 
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:flutter_webrtc/flutter_webrtc.dart'; // Add this for MediaStreamTrack
+ // Add this for MediaStreamTrack
 
 // Assuming you have a global Supabase client instance
 // If not, you might need to pass it as an argument to the function
@@ -42,8 +42,3 @@ Future<void> saveFcmTokenToSupabase() async {
 }
 
 // Added Helper class with switchCamera, if you don't have it elsewhere
-class Helper {
-  static Future<void> switchCamera(MediaStreamTrack videoTrack) async {
-    await videoTrack.switchCamera();
-  }
-}
